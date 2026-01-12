@@ -1,0 +1,13 @@
+{
+  "name": "cmdx",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev": "pnpm -C packages/cli dev",
+    "lint": "pnpm -r lint"
+  }
+}

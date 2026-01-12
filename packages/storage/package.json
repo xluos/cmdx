@@ -1,0 +1,15 @@
+{
+  "name": "@cmdx/storage",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "lint": "echo \"no lint\""
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0"
+  }
+}
