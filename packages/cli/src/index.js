@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import readline from 'node:readline';
 import { Command } from 'commander';
 import prompts from 'prompts';
 import chalk from 'chalk';
@@ -29,13 +30,23 @@ function detectDangerous(command) {
 async function promptForTemplateValues(templateVars) {
   const responses = {};
   for (const variable of templateVars) {
-    const answer = await prompts({
-      type: 'text',
-      name: 'value',
-      message: `Value for ${variable.name}`,
-      initial: variable.defaultValue ?? ''
-    });
-    responses[variable.name] = answer.value ?? variable.defaultValue ?? '';
+    try {
+      const answer = await prompts({
+        type: 'text',
+        name: 'value',
+        message: `Value for ${variable.name}`,
+        initial: variable.defaultValue ?? ''
+      });
+      if (!answer || answer.value === undefined) {
+        // 用户取消，使用默认值
+        responses[variable.name] = variable.defaultValue ?? '';
+      } else {
+        responses[variable.name] = answer.value ?? variable.defaultValue ?? '';
+      }
+    } catch (error) {
+      // 处理 prompts 抛出的错误（包括取消操作），使用默认值
+      responses[variable.name] = variable.defaultValue ?? '';
+    }
   }
   return responses;
 }
@@ -44,18 +55,83 @@ async function confirmRun(command, config, stats) {
   const isDangerous = config.safety?.confirmOnDangerousPatterns && detectDangerous(command);
   const hasSudo = config.safety?.confirmOnSudo && /\bsudo\b/.test(command);
   const isFirstRun = !stats || (stats.totalRuns ?? 0) === 0;
-  if (!isDangerous && !hasSudo && !isFirstRun) return true;
+  if (!isDangerous && !hasSudo && !isFirstRun) {
+    return true;
+  }
   const reasons = [];
   if (isDangerous) reasons.push('dangerous pattern');
   if (hasSudo) reasons.push('sudo');
   if (isFirstRun) reasons.push('first run');
-  const response = await prompts({
-    type: 'confirm',
-    name: 'value',
-    message: `Confirm run (${reasons.join(', ')}): ${command}`,
-    initial: false
-  });
-  return Boolean(response.value);
+  
+  // 使用 readline 替代 prompts，因为 prompts 在 TUI 退出后无法正常工作
+  if (!process.stdin.isTTY) {
+    return false;
+  }
+  
+  try {
+    // 给终端更多时间恢复
+    await new Promise(resolve => setTimeout(resolve, 200));
+    
+    // 确保 stdin 可读并处于正确状态
+    if (!process.stdin.readable) {
+      process.stdin.resume();
+    }
+    // 确保不在 raw mode（readline 需要 cooked mode）
+    if (process.stdin.isTTY && process.stdin.isRaw) {
+      process.stdin.setRawMode(false);
+    }
+    
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      terminal: true
+    });
+    
+    return new Promise((resolve) => {
+      let resolved = false;
+      const message = `Confirm run (${reasons.join(', ')}): ${command} › (y/N) `;
+      
+      // 设置超时，防止程序挂起
+      const timeout = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          rl.close();
+          resolve(false);
+        }
+      }, 30000); // 30秒超时
+      
+      rl.question(message, (answer) => {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timeout);
+          rl.close();
+          const result = /^[yY]/.test(answer.trim());
+          resolve(result);
+        }
+      });
+      
+      // 处理 Ctrl+C
+      rl.on('SIGINT', () => {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timeout);
+          rl.close();
+          resolve(false);
+        }
+      });
+      
+      rl.on('error', (error) => {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timeout);
+          rl.close();
+          resolve(false);
+        }
+      });
+    });
+  } catch (error) {
+    return false;
+  }
 }
 
 async function runCommandWithTracking({ commandRecord, storage, config, dryRun = false }) {
@@ -85,40 +161,51 @@ async function runCommandWithTracking({ commandRecord, storage, config, dryRun =
     success = false;
     if (error.isCanceled) aborted = true;
   } finally {
-    const endedAt = new Date().toISOString();
-    storage.addUsageEvent({
-      commandId: commandRecord.id,
-      contextId,
-      startedAt,
-      endedAt,
-      durationMs: Date.now() - start,
-      exitCode,
-      success: success ? 1 : 0,
-      aborted: aborted ? 1 : 0
-    });
+    try {
+      const endedAt = new Date().toISOString();
+      storage.addUsageEvent({
+        commandId: commandRecord.id,
+        contextId,
+        startedAt,
+        endedAt,
+        durationMs: Date.now() - start,
+        exitCode,
+        success: success ? 1 : 0,
+        aborted: aborted ? 1 : 0
+      });
+    } catch (error) {
+      // 不抛出错误，避免影响主流程
+    }
   }
 }
 
 async function promptAdd(storage) {
-  const response = await prompts([
-    { type: 'text', name: 'title', message: 'Title/alias' },
-    { type: 'text', name: 'command', message: 'Command' },
-    { type: 'text', name: 'description', message: 'Description', initial: '' },
-    { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: '' },
-    {
-      type: 'select',
-      name: 'cwdScope',
-      message: 'Scope',
-      choices: [
-        { title: 'global', value: 'global' },
-        { title: 'repo', value: 'repo' },
-        { title: 'path prefix', value: 'path:' }
-      ]
-    },
-    { type: (prev) => (prev === 'path:' ? 'text' : null), name: 'pathPrefix', message: 'Path prefix (repo relative)' }
-  ]);
+  let response;
+  try {
+    response = await prompts([
+      { type: 'text', name: 'title', message: 'Title/alias' },
+      { type: 'text', name: 'command', message: 'Command' },
+      { type: 'text', name: 'description', message: 'Description', initial: '' },
+      { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: '' },
+      {
+        type: 'select',
+        name: 'cwdScope',
+        message: 'Scope',
+        choices: [
+          { title: 'global', value: 'global' },
+          { title: 'repo', value: 'repo' },
+          { title: 'path prefix', value: 'path:' }
+        ]
+      },
+      { type: (prev) => (prev === 'path:' ? 'text' : null), name: 'pathPrefix', message: 'Path prefix (repo relative)' }
+    ]);
+  } catch (error) {
+    // 处理 prompts 抛出的错误（包括取消操作）
+    console.log(chalk.yellow('Cancelled'));
+    return;
+  }
 
-  if (!response.title || !response.command) {
+  if (!response || !response.title || !response.command) {
     console.log(chalk.yellow('Cancelled'));
     return;
   }
@@ -130,13 +217,20 @@ async function promptAdd(storage) {
   const templateVars = extractTemplateVars(response.command || '');
   const existing = storage.getCommandByIdOrTitle(response.title);
   if (existing) {
-    const overwrite = await prompts({
-      type: 'confirm',
-      name: 'value',
-      message: `Title "${response.title}" exists. Update it?`,
-      initial: false
-    });
-    if (!overwrite.value) {
+    let overwrite;
+    try {
+      overwrite = await prompts({
+        type: 'confirm',
+        name: 'value',
+        message: `Title "${response.title}" exists. Update it?`,
+        initial: false
+      });
+    } catch (error) {
+      // 处理 prompts 抛出的错误（包括取消操作）
+      console.log(chalk.yellow('Cancelled'));
+      return;
+    }
+    if (!overwrite || !overwrite.value) {
       console.log(chalk.yellow('Cancelled'));
       return;
     }
@@ -169,12 +263,24 @@ async function promptEdit(storage, input) {
     console.log(chalk.red('Command not found'));
     return;
   }
-  const response = await prompts([
-    { type: 'text', name: 'title', message: 'Title/alias', initial: command.title },
-    { type: 'text', name: 'command', message: 'Command', initial: command.command },
-    { type: 'text', name: 'description', message: 'Description', initial: command.description ?? '' },
-    { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: command.tags.join(', ') }
-  ]);
+  let response;
+  try {
+    response = await prompts([
+      { type: 'text', name: 'title', message: 'Title/alias', initial: command.title },
+      { type: 'text', name: 'command', message: 'Command', initial: command.command },
+      { type: 'text', name: 'description', message: 'Description', initial: command.description ?? '' },
+      { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: command.tags.join(', ') }
+    ]);
+  } catch (error) {
+    // 处理 prompts 抛出的错误（包括取消操作）
+    console.log(chalk.yellow('Cancelled'));
+    return;
+  }
+
+  if (!response) {
+    console.log(chalk.yellow('Cancelled'));
+    return;
+  }
 
   const templateVars = extractTemplateVars(response.command || '');
   storage.updateCommand(command.id, {
@@ -205,6 +311,15 @@ async function runTuiFlow({ storage, config }) {
   });
 
   const action = await runTui({ commands: ranked, topK: config.ui?.topK ?? 5 });
+  // TUI 退出后，恢复 stdin 状态以便后续 readline 使用
+  if (process.stdin.isTTY) {
+    try {
+      process.stdin.resume();
+      process.stdin.setRawMode(false);
+    } catch (error) {
+      // 忽略错误
+    }
+  }
   if (!action || action.type === 'exit') return;
 
   if (action.type === 'add') {
@@ -228,18 +343,31 @@ async function runTuiFlow({ storage, config }) {
   }
 
   if (action.type === 'editRun') {
-    const response = await prompts({
-      type: 'text',
-      name: 'command',
-      message: 'Edit command',
-      initial: cmd.command
-    });
+    let response;
+    try {
+      response = await prompts({
+        type: 'text',
+        name: 'command',
+        message: 'Edit command',
+        initial: cmd.command
+      });
+    } catch (error) {
+      // 处理 prompts 抛出的错误（包括取消操作）
+      console.log(chalk.yellow('Cancelled'));
+      return;
+    }
+    if (!response || !response.command) {
+      console.log(chalk.yellow('Cancelled'));
+      return;
+    }
     const edited = { ...cmd, command: response.command };
     await runCommandWithTracking({ commandRecord: edited, storage, config });
     return;
   }
 
   if (action.type === 'run') {
+    // TUI 退出后，给一点时间让终端恢复
+    await new Promise(resolve => setTimeout(resolve, 100));
     let commandToRun = cmd.command;
     if (cmd.templateVars?.length) {
       const values = await promptForTemplateValues(cmd.templateVars);
@@ -440,9 +568,17 @@ program
 
 program
   .action(async () => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    await runTuiFlow({ storage, config });
+    try {
+      const config = await loadConfig();
+      const storage = new Storage(config.dbPath);
+      await runTuiFlow({ storage, config });
+    } catch (error) {
+      console.error('Error:', error);
+      process.exit(1);
+    }
   });
 
-program.parseAsync(process.argv);
+program.parseAsync(process.argv).catch((error) => {
+  console.error('Parse error:', error);
+  process.exit(1);
+});
