@@ -6,6 +6,16 @@ import chalk from 'chalk';
 import cliTruncate from 'cli-truncate';
 import Fuse from 'fuse.js';
 
+const THEME = {
+  accent: chalk.hex('#2B8CBE'),
+  accentSoft: chalk.hex('#7FCDBB'),
+  warning: chalk.hex('#E6AB02'),
+  dim: chalk.hex('#6B7280'),
+  label: chalk.hex('#374151'),
+  border: chalk.hex('#E0E7FF'),
+  title: chalk.hex('#111827')
+};
+
 function formatTags(tags) {
   if (!tags?.length) return '—';
   return tags.join(', ');
@@ -34,9 +44,27 @@ function sortCommands(commands, mode) {
 function buildItems(commands) {
   return commands.map((cmd) => ({
     key: String(cmd.id),
-    label: `${cmd.title}  ${chalk.dim(cmd.command)}`,
+    label: THEME.accent(cmd.title),
     value: cmd
   }));
+}
+
+function buildTitleBar({ total, filtered, sortMode }) {
+  const counts = `${filtered}/${total}`;
+  const sortLabel = sortMode === 'score' ? 'smart' : sortMode;
+  return `${THEME.title.bold('cmdx')} ${THEME.dim('command launcher')}  ${THEME.accent(`• ${counts}`)}  ${THEME.dim(`sort: ${sortLabel}`)}`;
+}
+
+function buildHintLine() {
+  return [
+    `${THEME.dim('Enter')}: run`,
+    `${THEME.dim('Ctrl+E')}: edit/run`,
+    `${THEME.dim('Ctrl+C')}: exit`,
+    `${THEME.dim('Ctrl+T')}: sort`,
+    `${THEME.dim('Ctrl+N')}: add`,
+    `${THEME.dim('Ctrl+D')}: delete`,
+    `${THEME.dim('Esc')}: exit`
+  ].join(THEME.dim('  |  '));
 }
 
 function TuiApp({ commands, topK, onResolve }) {
@@ -71,8 +99,8 @@ function TuiApp({ commands, topK, onResolve }) {
       const index = modes.indexOf(sortMode);
       setSortMode(modes[(index + 1) % modes.length]);
     }
-    if (key.ctrl && input === 'c' && selected) {
-      onResolve({ type: 'copy', command: selected });
+    if (key.ctrl && input === 'c') {
+      onResolve({ type: 'exit' });
     }
     if (key.ctrl && input === 'e' && selected) {
       onResolve({ type: 'editRun', command: selected });
@@ -87,47 +115,48 @@ function TuiApp({ commands, topK, onResolve }) {
 
   return React.createElement(
     Box,
-    { flexDirection: 'column', gap: 1 },
+    { flexDirection: 'column', gap: 1, padding: 1 },
     React.createElement(
       Box,
       { flexDirection: 'column' },
-      React.createElement(Text, null, `${chalk.bold('cmdx')} ${chalk.dim('search & run')}`),
+      React.createElement(Text, null, buildTitleBar({ total: commands.length, filtered: filtered.length, sortMode })),
       React.createElement(
-        Text,
-        null,
-        'Search: ',
-        React.createElement(TextInput, { value: query, onChange: setQuery })
+        Box,
+        { flexDirection: 'row', alignItems: 'center', gap: 1 },
+        React.createElement(Text, { color: 'gray' }, 'Search'),
+        React.createElement(Text, { color: 'gray' }, '›'),
+        React.createElement(TextInput, { value: query, onChange: setQuery, placeholder: 'type to filter commands' })
       ),
       React.createElement(
         Text,
         null,
-        chalk.dim(`Sort: ${sortMode}  |  Enter run  Ctrl+E edit/run  Ctrl+C copy  Ctrl+T sort  Ctrl+N add  Ctrl+D delete`)
+        buildHintLine()
       )
     ),
     recommended.length > 0
       ? React.createElement(
         Box,
         { flexDirection: 'column' },
-        React.createElement(Text, null, chalk.bold('Recommended')),
+        React.createElement(Text, null, THEME.label.bold('Recommended')),
         React.createElement(
           Box,
           { flexDirection: 'column' },
           ...recommended.map((cmd) => React.createElement(
             Text,
             { key: cmd.id },
-            `${chalk.green(cmd.title)} ${chalk.dim(cmd.command)} ${cmd.reasons?.length ? chalk.dim(`(${cmd.reasons.join(', ')})`) : ''}`
+            `${THEME.accentSoft(cmd.title)} ${THEME.dim(cliTruncate(cmd.command, 80))}${cmd.reasons?.length ? THEME.dim(` (${cmd.reasons.join(', ')})`) : ''}`
           ))
         )
       )
       : null,
     React.createElement(
       Box,
-      { flexDirection: 'row', gap: 4 },
+      { flexDirection: 'row', gap: 3 },
       React.createElement(
         Box,
         { flexDirection: 'column', width: 60 },
         items.length === 0
-          ? React.createElement(Text, null, chalk.dim('No matches'))
+          ? React.createElement(Text, null, THEME.dim('No matches. Try a different query.'))
           : React.createElement(SelectInput, {
             items,
             onSelect: (item) => {
@@ -139,24 +168,24 @@ function TuiApp({ commands, topK, onResolve }) {
       ),
       React.createElement(
         Box,
-        { flexDirection: 'column', flexGrow: 1 },
-        React.createElement(Text, null, chalk.bold('Preview')),
+        { flexDirection: 'column', flexGrow: 1, borderStyle: 'round', borderColor: 'gray', paddingX: 1 },
+        React.createElement(Text, null, THEME.label.bold('Preview')),
         selected
           ? React.createElement(
             Box,
             { flexDirection: 'column' },
-            React.createElement(Text, null, chalk.bold(selected.title)),
+            React.createElement(Text, null, THEME.title.bold(cliTruncate(selected.title, 60))),
             React.createElement(Text, null, cliTruncate(selected.command, 80)),
-            React.createElement(Text, null, chalk.dim(selected.description || 'No description')),
-            React.createElement(Text, null, `Tags: ${formatTags(selected.tags)}`),
-            React.createElement(Text, null, `Scope: ${formatScope(selected.cwdScope)}`),
-            React.createElement(Text, null, `Runs: ${selected.stats?.totalRuns ?? 0}  Success: ${selected.stats?.successRuns ?? 0}`),
-            React.createElement(Text, null, `Last: ${selected.stats?.lastRun ?? '—'}`),
+            React.createElement(Text, null, THEME.dim(selected.description || 'No description')),
+            React.createElement(Text, null, `${THEME.label('Tags')}: ${formatTags(selected.tags)}`),
+            React.createElement(Text, null, `${THEME.label('Scope')}: ${formatScope(selected.cwdScope)}`),
+            React.createElement(Text, null, `${THEME.label('Runs')}: ${selected.stats?.totalRuns ?? 0}  ${THEME.label('Success')}: ${selected.stats?.successRuns ?? 0}`),
+            React.createElement(Text, null, `${THEME.label('Last')}: ${selected.stats?.lastRun ?? '—'}`),
             selected.reasons?.length
-              ? React.createElement(Text, null, `Why: ${selected.reasons.join(', ')}`)
+              ? React.createElement(Text, null, `${THEME.label('Why')}: ${selected.reasons.join(', ')}`)
               : null
           )
-          : React.createElement(Text, null, chalk.dim('No selection'))
+          : React.createElement(Text, null, THEME.dim('No selection'))
       )
     )
   );
