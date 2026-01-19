@@ -282,87 +282,89 @@ async function promptEdit(storage, input) {
 }
 
 async function runTuiFlow({ storage, config }) {
-  const context = config.context?.enable ? await captureContext({ config }) : null;
-  const commands = storage.listCommandsWithStats();
-  const contextStatsByCommand = new Map();
-  const lastContextByCommand = new Map();
-  for (const cmd of commands) {
-    contextStatsByCommand.set(cmd.id, storage.getCommandContextStats(cmd.id));
-    lastContextByCommand.set(cmd.id, storage.getLastContextForCommand(cmd.id));
-  }
+  while (true) {
+    const context = config.context?.enable ? await captureContext({ config }) : null;
+    const commands = storage.listCommandsWithStats();
+    const contextStatsByCommand = new Map();
+    const lastContextByCommand = new Map();
+    for (const cmd of commands) {
+      contextStatsByCommand.set(cmd.id, storage.getCommandContextStats(cmd.id));
+      lastContextByCommand.set(cmd.id, storage.getLastContextForCommand(cmd.id));
+    }
 
-  const ranked = buildRankedList({
-    commands,
-    context,
-    config,
-    contextStatsByCommand,
-    lastContextByCommand
-  });
+    const ranked = buildRankedList({
+      commands,
+      context,
+      config,
+      contextStatsByCommand,
+      lastContextByCommand
+    });
 
-  const { action: actionPromise, app } = runTui({ commands: ranked, topK: config.ui?.topK ?? 5 });
-  const action = await actionPromise;
-  
-  // 组件内部只调用 onResolve，外部调用 app.unmount() 卸载 TUI
-  app.unmount();
-  
-  if (!action || action.type === 'exit') return;
+    const { action: actionPromise, app } = runTui({ commands: ranked, topK: config.ui?.topK ?? 5 });
+    const action = await actionPromise;
 
-  if (action.type === 'add') {
-    try {
-      await promptAdd(storage);
-    } catch (error) {
+    // 组件内部只调用 onResolve，外部调用 app.unmount() 卸载 TUI
+    app.unmount();
+
+    if (!action || action.type === 'exit') return;
+
+    if (action.type === 'add') {
+      try {
+        await promptAdd(storage);
+      } catch (error) {
+        return;
+      }
       return;
     }
-    return;
-  }
 
-  const cmd = action.command;
-  if (!cmd) return;
+    const cmd = action.command;
+    if (!cmd) return;
 
-  if (action.type === 'copy') {
-    await clipboardy.write(cmd.command);
-    console.log(chalk.green('Copied to clipboard'));
-    return;
-  }
-
-  if (action.type === 'delete') {
-    storage.deleteCommand(cmd.id);
-    console.log(chalk.yellow('Deleted'));
-    return;
-  }
-
-  if (action.type === 'editRun') {
-    let response;
-    try {
-      response = await runPrompt({
-        type: 'text',
-        name: 'command',
-        message: 'Edit command',
-        initial: cmd.command
-      });
-    } catch (error) {
-      // 处理 prompts 抛出的错误（包括取消操作）
-      console.log(chalk.yellow('Cancelled'));
+    if (action.type === 'copy') {
+      await clipboardy.write(cmd.command);
+      console.log(chalk.green('Copied to clipboard'));
       return;
     }
-    if (!response || !response.command) {
-      console.log(chalk.yellow('Cancelled'));
+
+    if (action.type === 'delete') {
+      storage.deleteCommand(cmd.id);
+      continue;
+    }
+
+    if (action.type === 'editRun') {
+      let response;
+      try {
+        response = await runPrompt({
+          type: 'text',
+          name: 'command',
+          message: 'Edit command',
+          initial: cmd.command
+        });
+      } catch (error) {
+        // 处理 prompts 抛出的错误（包括取消操作）
+        console.log(chalk.yellow('Cancelled'));
+        return;
+      }
+      if (!response || !response.command) {
+        console.log(chalk.yellow('Cancelled'));
+        return;
+      }
+      const edited = { ...cmd, command: response.command };
+      await runCommandWithTracking({ commandRecord: edited, storage, config });
       return;
     }
-    const edited = { ...cmd, command: response.command };
-    await runCommandWithTracking({ commandRecord: edited, storage, config });
-    return;
-  }
 
-  if (action.type === 'run') {
-    // TUI 退出后，给一点时间让终端恢复
-    await new Promise(resolve => setTimeout(resolve, 100));
-    let commandToRun = cmd.command;
-    if (cmd.templateVars?.length) {
-      const values = await promptForTemplateValues(cmd.templateVars);
-      commandToRun = applyTemplate(cmd.command, values);
+    if (action.type === 'run') {
+      // TUI 退出后，给一点时间让终端恢复
+      await new Promise(resolve => setTimeout(resolve, 100));
+      let commandToRun = cmd.command;
+      if (cmd.templateVars?.length) {
+        const values = await promptForTemplateValues(cmd.templateVars);
+        commandToRun = applyTemplate(cmd.command, values);
+      }
+      await runCommandWithTracking({ commandRecord: { ...cmd, command: commandToRun }, storage, config });
+      return;
     }
-    await runCommandWithTracking({ commandRecord: { ...cmd, command: commandToRun }, storage, config });
   }
 }
 
