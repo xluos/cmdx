@@ -252,4 +252,8 @@ export class Storage {
   purgeUsageAndContext() {
     this.db.exec('DELETE FROM usage_events; DELETE FROM context_snapshots;');
   }
+
+  close() {
+    this.db.close();
+  }
 }

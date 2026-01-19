@@ -54,25 +54,38 @@ async function runPrompt(questions, options) {
   }
 }
 
+async function safePrompt(questions, options) {
+  try {
+    return await runPrompt(questions, options);
+  } catch {
+    return null;
+  }
+}
+
+async function withStorage(run) {
+  const config = await loadConfig();
+  const storage = new Storage(config.dbPath);
+  try {
+    return await run({ config, storage });
+  } finally {
+    storage.close();
+  }
+}
+
 async function promptForTemplateValues(templateVars) {
   const responses = {};
   for (const variable of templateVars) {
-    try {
-      const answer = await runPrompt({
-        type: 'text',
-        name: 'value',
-        message: `Value for ${variable.name}`,
-        initial: variable.defaultValue ?? ''
-      });
-      if (!answer || answer.value === undefined) {
-        // 用户取消，使用默认值
-        responses[variable.name] = variable.defaultValue ?? '';
-      } else {
-        responses[variable.name] = answer.value ?? variable.defaultValue ?? '';
-      }
-    } catch (error) {
-      // 处理 prompts 抛出的错误（包括取消操作），使用默认值
+    const answer = await safePrompt({
+      type: 'text',
+      name: 'value',
+      message: `Value for ${variable.name}`,
+      initial: variable.defaultValue ?? ''
+    });
+    if (!answer || answer.value === undefined) {
+      // 用户取消，使用默认值
       responses[variable.name] = variable.defaultValue ?? '';
+    } else {
+      responses[variable.name] = answer.value ?? variable.defaultValue ?? '';
     }
   }
   return responses;
@@ -94,31 +107,26 @@ async function confirmRun(command, config, stats) {
   if (!process.stdin.isTTY) {
     return false;
   }
-  
-  try {
-    // 使用 prompts 的第二个参数来传递选项，包括 onCancel
-    const response = await runPrompt({
-      type: 'confirm',
-      name: 'value',
-      message: `Confirm run (${reasons.join(', ')}): ${command}`,
-      initial: false
-    }, {
-      onCancel: () => {
-        // 返回 false 表示取消，不要退出进程
-        return false;
-      }
-    });
-    
-    // 检查 response 是否存在，以及 response.value 的值
-    if (!response || response.value === undefined) {
+
+  // 使用 prompts 的第二个参数来传递选项，包括 onCancel
+  const response = await safePrompt({
+    type: 'confirm',
+    name: 'value',
+    message: `Confirm run (${reasons.join(', ')}): ${command}`,
+    initial: false
+  }, {
+    onCancel: () => {
+      // 返回 false 表示取消，不要退出进程
       return false;
     }
-    
-    return Boolean(response.value);
-  } catch (error) {
-    // 处理 prompts 抛出的错误（包括取消操作）
+  });
+
+  // 检查 response 是否存在，以及 response.value 的值
+  if (!response || response.value === undefined) {
     return false;
   }
+
+  return Boolean(response.value);
 }
 
 async function runCommandWithTracking({ commandRecord, storage, config, dryRun = false, skipConfirm = false }) {
@@ -169,27 +177,24 @@ async function runCommandWithTracking({ commandRecord, storage, config, dryRun =
 }
 
 async function promptAdd(storage) {
-  let response;
-  try {
-    response = await runPrompt([
-      { type: 'text', name: 'title', message: 'Title/alias' },
-      { type: 'text', name: 'command', message: 'Command' },
-      { type: 'text', name: 'description', message: 'Description', initial: '' },
-      { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: '' },
-      {
-        type: 'select',
-        name: 'cwdScope',
-        message: 'Scope',
-        choices: [
-          { title: 'global', value: 'global' },
-          { title: 'repo', value: 'repo' },
-          { title: 'path prefix', value: 'path:' }
-        ]
-      },
-      { type: (prev) => (prev === 'path:' ? 'text' : null), name: 'pathPrefix', message: 'Path prefix (repo relative)' }
-    ]);
-  } catch (error) {
-    // 处理 prompts 抛出的错误（包括取消操作）
+  const response = await safePrompt([
+    { type: 'text', name: 'title', message: 'Title/alias' },
+    { type: 'text', name: 'command', message: 'Command' },
+    { type: 'text', name: 'description', message: 'Description', initial: '' },
+    { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: '' },
+    {
+      type: 'select',
+      name: 'cwdScope',
+      message: 'Scope',
+      choices: [
+        { title: 'global', value: 'global' },
+        { title: 'repo', value: 'repo' },
+        { title: 'path prefix', value: 'path:' }
+      ]
+    },
+    { type: (prev) => (prev === 'path:' ? 'text' : null), name: 'pathPrefix', message: 'Path prefix (repo relative)' }
+  ]);
+  if (!response) {
     console.log(chalk.yellow('Cancelled'));
     return;
   }
@@ -206,19 +211,12 @@ async function promptAdd(storage) {
   const templateVars = extractTemplateVars(response.command || '');
   const existing = storage.getCommandByIdOrTitle(response.title);
   if (existing) {
-    let overwrite;
-    try {
-      overwrite = await runPrompt({
-        type: 'confirm',
-        name: 'value',
-        message: `Title "${response.title}" exists. Update it?`,
-        initial: false
-      });
-    } catch (error) {
-      // 处理 prompts 抛出的错误（包括取消操作）
-      console.log(chalk.yellow('Cancelled'));
-      return;
-    }
+    const overwrite = await safePrompt({
+      type: 'confirm',
+      name: 'value',
+      message: `Title "${response.title}" exists. Update it?`,
+      initial: false
+    });
     if (!overwrite || !overwrite.value) {
       console.log(chalk.yellow('Cancelled'));
       return;
@@ -252,19 +250,12 @@ async function promptEdit(storage, input) {
     console.log(chalk.red('Command not found'));
     return;
   }
-  let response;
-  try {
-    response = await runPrompt([
-      { type: 'text', name: 'title', message: 'Title/alias', initial: command.title },
-      { type: 'text', name: 'command', message: 'Command', initial: command.command },
-      { type: 'text', name: 'description', message: 'Description', initial: command.description ?? '' },
-      { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: command.tags.join(', ') }
-    ]);
-  } catch (error) {
-    // 处理 prompts 抛出的错误（包括取消操作）
-    console.log(chalk.yellow('Cancelled'));
-    return;
-  }
+  const response = await safePrompt([
+    { type: 'text', name: 'title', message: 'Title/alias', initial: command.title },
+    { type: 'text', name: 'command', message: 'Command', initial: command.command },
+    { type: 'text', name: 'description', message: 'Description', initial: command.description ?? '' },
+    { type: 'text', name: 'tags', message: 'Tags (comma separated)', initial: command.tags.join(', ') }
+  ]);
 
   if (!response) {
     console.log(chalk.yellow('Cancelled'));
@@ -279,6 +270,14 @@ async function promptEdit(storage, input) {
     tags: parseTags(response.tags),
     templateVars
   });
+}
+
+async function resolveCommandToRun(cmd) {
+  if (cmd.templateVars?.length) {
+    const values = await promptForTemplateValues(cmd.templateVars);
+    return applyTemplate(cmd.command, values);
+  }
+  return cmd.command;
 }
 
 async function runTuiFlow({ storage, config }) {
@@ -309,12 +308,8 @@ async function runTuiFlow({ storage, config }) {
     if (!action || action.type === 'exit') return;
 
     if (action.type === 'add') {
-      try {
-        await promptAdd(storage);
-      } catch (error) {
-        return;
-      }
-      return;
+      await promptAdd(storage);
+      continue;
     }
 
     const cmd = action.command;
@@ -332,19 +327,12 @@ async function runTuiFlow({ storage, config }) {
     }
 
     if (action.type === 'editRun') {
-      let response;
-      try {
-        response = await runPrompt({
-          type: 'text',
-          name: 'command',
-          message: 'Edit command',
-          initial: cmd.command
-        });
-      } catch (error) {
-        // 处理 prompts 抛出的错误（包括取消操作）
-        console.log(chalk.yellow('Cancelled'));
-        return;
-      }
+      const response = await safePrompt({
+        type: 'text',
+        name: 'command',
+        message: 'Edit command',
+        initial: cmd.command
+      });
       if (!response || !response.command) {
         console.log(chalk.yellow('Cancelled'));
         return;
@@ -357,11 +345,7 @@ async function runTuiFlow({ storage, config }) {
     if (action.type === 'run') {
       // TUI 退出后，给一点时间让终端恢复
       await new Promise(resolve => setTimeout(resolve, 100));
-      let commandToRun = cmd.command;
-      if (cmd.templateVars?.length) {
-        const values = await promptForTemplateValues(cmd.templateVars);
-        commandToRun = applyTemplate(cmd.command, values);
-      }
+      const commandToRun = await resolveCommandToRun(cmd);
       await runCommandWithTracking({ commandRecord: { ...cmd, command: commandToRun }, storage, config });
       return;
     }
@@ -386,13 +370,23 @@ program
   })
   .option('--scope <scope>', 'Scope (global|repo|path:<prefix>)', 'global')
   .action(async (title, options) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    if (title && options.cmd) {
-      const templateVars = extractTemplateVars(options.cmd);
-      const existing = storage.getCommandByIdOrTitle(title);
-      if (existing) {
-        storage.updateCommand(existing.id, {
+    await withStorage(async ({ storage }) => {
+      if (title && options.cmd) {
+        const templateVars = extractTemplateVars(options.cmd);
+        const existing = storage.getCommandByIdOrTitle(title);
+        if (existing) {
+          storage.updateCommand(existing.id, {
+            title,
+            command: options.cmd,
+            description: '',
+            tags: options.tag ?? [],
+            cwdScope: options.scope,
+            envScope: null,
+            templateVars
+          });
+          return;
+        }
+        storage.addCommand({
           title,
           command: options.cmd,
           description: '',
@@ -403,18 +397,8 @@ program
         });
         return;
       }
-      storage.addCommand({
-        title,
-        command: options.cmd,
-        description: '',
-        tags: options.tag ?? [],
-        cwdScope: options.scope,
-        envScope: null,
-        templateVars
-      });
-      return;
-    }
-    await promptAdd(storage);
+      await promptAdd(storage);
+    });
   });
 
 program
@@ -422,9 +406,9 @@ program
   .argument('<idOrTitle>')
   .description('Edit a command')
   .action(async (input) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    await promptEdit(storage, input);
+    await withStorage(async ({ storage }) => {
+      await promptEdit(storage, input);
+    });
   });
 
 program
@@ -432,14 +416,14 @@ program
   .argument('<idOrTitle>')
   .description('Remove a command')
   .action(async (input) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    const command = storage.getCommandByIdOrTitle(input);
-    if (!command) {
-      console.log(chalk.red('Command not found'));
-      return;
-    }
-    storage.deleteCommand(command.id);
+    await withStorage(async ({ storage }) => {
+      const command = storage.getCommandByIdOrTitle(input);
+      if (!command) {
+        console.log(chalk.red('Command not found'));
+        return;
+      }
+      storage.deleteCommand(command.id);
+    });
   });
 
 program
@@ -448,16 +432,16 @@ program
   .option('--json', 'Output JSON')
   .description('List commands')
   .action(async (options) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    const items = storage.listCommandsWithStats();
-    if (options.json) {
-      console.log(JSON.stringify(items, null, 2));
-      return;
-    }
-    for (const item of items) {
-      console.log(`${item.id}\t${item.title}\t${item.command}`);
-    }
+    await withStorage(async ({ storage }) => {
+      const items = storage.listCommandsWithStats();
+      if (options.json) {
+        console.log(JSON.stringify(items, null, 2));
+        return;
+      }
+      for (const item of items) {
+        console.log(`${item.id}\t${item.title}\t${item.command}`);
+      }
+    });
   });
 
 program
@@ -466,19 +450,20 @@ program
   .option('--dry-run', 'Print without executing')
   .description('Run a command by id or title')
   .action(async (input, options) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    const cmd = storage.getCommandByIdOrTitle(input);
-    if (!cmd) {
-      console.log(chalk.red('Command not found'));
-      return;
-    }
-    let commandToRun = cmd.command;
-    if (cmd.templateVars?.length) {
-      const values = await promptForTemplateValues(cmd.templateVars);
-      commandToRun = applyTemplate(cmd.command, values);
-    }
-    await runCommandWithTracking({ commandRecord: { ...cmd, command: commandToRun }, storage, config, dryRun: options.dryRun });
+    await withStorage(async ({ storage, config }) => {
+      const cmd = storage.getCommandByIdOrTitle(input);
+      if (!cmd) {
+        console.log(chalk.red('Command not found'));
+        return;
+      }
+      const commandToRun = await resolveCommandToRun(cmd);
+      await runCommandWithTracking({
+        commandRecord: { ...cmd, command: commandToRun },
+        storage,
+        config,
+        dryRun: options.dryRun
+      });
+    });
   });
 
 program
@@ -486,22 +471,22 @@ program
   .description('Import commands from JSON')
   .argument('<file>')
   .action(async (file) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    const raw = await fs.promises.readFile(file, 'utf-8');
-    const data = JSON.parse(raw);
-    for (const item of data) {
-      const templateVars = extractTemplateVars(item.command || '');
-      storage.addCommand({
-        title: item.title,
-        command: item.command,
-        description: item.description,
-        tags: item.tags ?? [],
-        cwdScope: item.cwdScope ?? 'global',
-        envScope: item.envScope ?? null,
-        templateVars
-      });
-    }
+    await withStorage(async ({ storage }) => {
+      const raw = await fs.promises.readFile(file, 'utf-8');
+      const data = JSON.parse(raw);
+      for (const item of data) {
+        const templateVars = extractTemplateVars(item.command || '');
+        storage.addCommand({
+          title: item.title,
+          command: item.command,
+          description: item.description,
+          tags: item.tags ?? [],
+          cwdScope: item.cwdScope ?? 'global',
+          envScope: item.envScope ?? null,
+          templateVars
+        });
+      }
+    });
   });
 
 program
@@ -509,20 +494,20 @@ program
   .description('Export commands to JSON')
   .argument('<file>')
   .action(async (file) => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    const items = storage.listCommands();
-    await fs.promises.writeFile(file, JSON.stringify(items, null, 2));
+    await withStorage(async ({ storage }) => {
+      const items = storage.listCommands();
+      await fs.promises.writeFile(file, JSON.stringify(items, null, 2));
+    });
   });
 
 program
   .command('doctor')
   .description('Run diagnostics')
   .action(async () => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    console.log(`DB: ${config.dbPath}`);
-    console.log(`Commands: ${storage.listCommands().length}`);
+    await withStorage(async ({ storage, config }) => {
+      console.log(`DB: ${config.dbPath}`);
+      console.log(`Commands: ${storage.listCommands().length}`);
+    });
   });
 
 program
@@ -553,38 +538,33 @@ program
   .command('purge')
   .description('Clear usage and context data')
   .action(async () => {
-    const config = await loadConfig();
-    const storage = new Storage(config.dbPath);
-    storage.purgeUsageAndContext();
-    console.log(chalk.yellow('Usage and context data cleared.'));
+    await withStorage(async ({ storage }) => {
+      storage.purgeUsageAndContext();
+      console.log(chalk.yellow('Usage and context data cleared.'));
+    });
   });
 
 program
   .action(async (idOrTitle) => {
     try {
-      const config = await loadConfig();
-      const storage = new Storage(config.dbPath);
-      const input = idOrTitle;
-      if (input) {
-        const cmd = storage.getCommandByIdOrTitle(input);
-        if (!cmd) {
-          console.log(chalk.red('Command not found'));
+      await withStorage(async ({ storage, config }) => {
+        const input = idOrTitle;
+        if (input) {
+          const cmd = storage.getCommandByIdOrTitle(input);
+          if (!cmd) {
+            console.log(chalk.red('Command not found'));
+            return;
+          }
+          const commandToRun = await resolveCommandToRun(cmd);
+          await runCommandWithTracking({
+            commandRecord: { ...cmd, command: commandToRun },
+            storage,
+            config
+          });
           return;
         }
-        let commandToRun = cmd.command;
-        if (cmd.templateVars?.length) {
-          const values = await promptForTemplateValues(cmd.templateVars);
-          commandToRun = applyTemplate(cmd.command, values);
-        }
-        await runCommandWithTracking({
-          commandRecord: { ...cmd, command: commandToRun },
-          storage,
-          config,
-          skipConfirm: true
-        });
-        return;
-      }
-      await runTuiFlow({ storage, config });
+        await runTuiFlow({ storage, config });
+      });
     } catch (error) {
       console.error('Error:', error);
       process.exit(1);
