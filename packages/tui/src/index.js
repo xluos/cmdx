@@ -40,7 +40,7 @@ function buildItems(commands) {
 }
 
 function TuiApp({ commands, topK, onResolve }) {
-  const { exit } = useApp();
+  const { exit, unmount } = useApp();
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState('score');
   const [selected, setSelected] = useState(commands[0] ?? null);
@@ -66,7 +66,7 @@ function TuiApp({ commands, topK, onResolve }) {
   useInput((input, key) => {
     if (key.escape) {
       onResolve({ type: 'exit' });
-      exit();
+      unmount();
     }
     if (key.ctrl && input === 't') {
       const modes = ['score', 'frequency', 'recency', 'context'];
@@ -75,19 +75,19 @@ function TuiApp({ commands, topK, onResolve }) {
     }
     if (key.ctrl && input === 'c' && selected) {
       onResolve({ type: 'copy', command: selected });
-      exit();
+      unmount();
     }
     if (key.ctrl && input === 'e' && selected) {
       onResolve({ type: 'editRun', command: selected });
-      exit();
+      unmount();
     }
     if (key.ctrl && input === 'd' && selected) {
       onResolve({ type: 'delete', command: selected });
-      exit();
+      unmount();
     }
     if (key.ctrl && input === 'n') {
       onResolve({ type: 'add' });
-      exit();
+      unmount();
     }
   });
 
@@ -138,7 +138,8 @@ function TuiApp({ commands, topK, onResolve }) {
             items,
             onSelect: (item) => {
               onResolve({ type: 'run', command: item.value });
-              exit();
+              // 使用 unmount 而不是 exit，避免进程退出
+              unmount();
             },
             onHighlight: (item) => setSelected(item.value)
           })
@@ -169,8 +170,20 @@ function TuiApp({ commands, topK, onResolve }) {
 }
 
 export function runTui({ commands, topK = 5 }) {
-  return new Promise((resolve) => {
-    const onResolve = (action) => resolve(action);
-    render(React.createElement(TuiApp, { commands, topK, onResolve }));
+  let actionResolver;
+  const actionPromise = new Promise((resolve) => {
+    actionResolver = resolve;
   });
+  
+  const onResolve = (action) => {
+    actionResolver(action);
+  };
+  
+  // 使用 exitOnCtrlC: false 防止 Ink 自动退出进程
+  const app = render(React.createElement(TuiApp, { commands, topK, onResolve }), {
+    exitOnCtrlC: false
+  });
+  
+  // 返回 action promise 和 app 实例
+  return { action: actionPromise, app };
 }
