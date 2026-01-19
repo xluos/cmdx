@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { render, Box, Text, useApp, useInput } from 'ink';
+import { render, Box, Text, useInput } from 'ink';
 import TextInput from 'ink-text-input';
 import SelectInput from 'ink-select-input';
 import chalk from 'chalk';
@@ -40,7 +40,6 @@ function buildItems(commands) {
 }
 
 function TuiApp({ commands, topK, onResolve }) {
-  const { exit, unmount } = useApp();
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState('score');
   const [selected, setSelected] = useState(commands[0] ?? null);
@@ -66,7 +65,6 @@ function TuiApp({ commands, topK, onResolve }) {
   useInput((input, key) => {
     if (key.escape) {
       onResolve({ type: 'exit' });
-      unmount();
     }
     if (key.ctrl && input === 't') {
       const modes = ['score', 'frequency', 'recency', 'context'];
@@ -75,19 +73,15 @@ function TuiApp({ commands, topK, onResolve }) {
     }
     if (key.ctrl && input === 'c' && selected) {
       onResolve({ type: 'copy', command: selected });
-      unmount();
     }
     if (key.ctrl && input === 'e' && selected) {
       onResolve({ type: 'editRun', command: selected });
-      unmount();
     }
     if (key.ctrl && input === 'd' && selected) {
       onResolve({ type: 'delete', command: selected });
-      unmount();
     }
     if (key.ctrl && input === 'n') {
       onResolve({ type: 'add' });
-      unmount();
     }
   });
 
@@ -137,9 +131,8 @@ function TuiApp({ commands, topK, onResolve }) {
           : React.createElement(SelectInput, {
             items,
             onSelect: (item) => {
+              // 只调用 onResolve，外部会调用 app.unmount()
               onResolve({ type: 'run', command: item.value });
-              // 使用 unmount 而不是 exit，避免进程退出
-              unmount();
             },
             onHighlight: (item) => setSelected(item.value)
           })

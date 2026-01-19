@@ -10,17 +10,6 @@ import { buildRankedList } from '@cmdx/reco';
 import { runCommand } from '@cmdx/shell';
 import { runTui } from '@cmdx/tui';
 
-// #region agent log
-process.on('uncaughtException', (error) => {
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process:uncaughtException',message:'uncaught exception',data:{errorName:error?.name,errorMessage:error?.message,errorStack:error?.stack},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'B'})}).catch(()=>{});
-});
-process.on('unhandledRejection', (reason, promise) => {
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process:unhandledRejection',message:'unhandled rejection',data:{reason:reason?.toString(),reasonType:typeof reason},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'B'})}).catch(()=>{});
-});
-process.on('exit', (code) => {
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'process:exit',message:'process exit',data:{code},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'B'})}).catch(()=>{});
-});
-// #endregion
 
 const program = new Command();
 
@@ -38,11 +27,38 @@ function detectDangerous(command) {
   return patterns.some((re) => re.test(command));
 }
 
+function preparePromptInput() {
+  if (!process.stdin.isTTY) return;
+  try {
+    if (typeof process.stdin.ref === 'function') {
+      // Ink may unref stdin on unmount; ref it so prompts keep the event loop alive.
+      process.stdin.ref();
+    }
+    if (process.stdin.isRaw) {
+      process.stdin.setRawMode(false);
+    }
+    if (process.stdin.isPaused()) {
+      process.stdin.resume();
+    }
+  } catch {}
+}
+
+async function runPrompt(questions, options) {
+  preparePromptInput();
+  try {
+    return await prompts(questions, options);
+  } finally {
+    if (process.stdin.isTTY && typeof process.stdin.unref === 'function') {
+      process.stdin.unref();
+    }
+  }
+}
+
 async function promptForTemplateValues(templateVars) {
   const responses = {};
   for (const variable of templateVars) {
     try {
-      const answer = await prompts({
+      const answer = await runPrompt({
         type: 'text',
         name: 'value',
         message: `Value for ${variable.name}`,
@@ -63,9 +79,6 @@ async function promptForTemplateValues(templateVars) {
 }
 
 async function confirmRun(command, config, stats) {
-  // #region agent log
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:54',message:'confirmRun entry',data:{command,isTTY:process.stdin.isTTY,isRaw:process.stdin.isRaw,readable:process.stdin.readable},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'A'})}).catch(()=>{});
-  // #endregion
   const isDangerous = config.safety?.confirmOnDangerousPatterns && detectDangerous(command);
   const hasSudo = config.safety?.confirmOnSudo && /\bsudo\b/.test(command);
   const isFirstRun = !stats || (stats.totalRuns ?? 0) === 0;
@@ -79,73 +92,30 @@ async function confirmRun(command, config, stats) {
   
   // 确保 stdin 可用
   if (!process.stdin.isTTY) {
-    // #region agent log
-    fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:66',message:'stdin not TTY',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
     return false;
   }
   
   try {
-    // 确保 stdin 处于正确状态
-    if (process.stdin.isTTY) {
-      // #region agent log
-      fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:71',message:'before stdin check in confirmRun',data:{isRaw:process.stdin.isRaw,readable:process.stdin.readable,paused:process.stdin.isPaused()},timestamp:Date.now(),sessionId:'debug-session',runId:'run10',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
-      // 确保不在 raw mode
-      if (process.stdin.isRaw) {
-        process.stdin.setRawMode(false);
-      }
-      // 确保 stdin 可读且未暂停
-      if (process.stdin.isPaused()) {
-        process.stdin.resume();
-      }
-      if (!process.stdin.readable) {
-        process.stdin.resume();
-      }
-      // 给更多时间让 stdin 完全恢复
-      await new Promise(resolve => setTimeout(resolve, 150));
-    }
-    
-    // #region agent log
-    fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:87',message:'before prompts',data:{reasons,isRaw:process.stdin.isRaw,readable:process.stdin.readable,paused:process.stdin.isPaused()},timestamp:Date.now(),sessionId:'debug-session',runId:'run10',hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
-    
     // 使用 prompts 的第二个参数来传递选项，包括 onCancel
-    const response = await prompts({
+    const response = await runPrompt({
       type: 'confirm',
       name: 'value',
       message: `Confirm run (${reasons.join(', ')}): ${command}`,
       initial: false
     }, {
       onCancel: () => {
-        // #region agent log
-        fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:97',message:'prompts onCancel',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run10',hypothesisId:'A'})}).catch(()=>{});
-        // #endregion
         // 返回 false 表示取消，不要退出进程
         return false;
       }
     });
-    // #region agent log
-    fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:95',message:'after prompts',data:{response:response?JSON.stringify(response):'null',hasValue:response?.value!==undefined,value:response?.value},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
     
     // 检查 response 是否存在，以及 response.value 的值
     if (!response || response.value === undefined) {
-      // #region agent log
-      fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:99',message:'response undefined',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
       return false;
     }
     
-    const result = Boolean(response.value);
-    // #region agent log
-    fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:104',message:'confirmRun return',data:{result},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
-    return result;
+    return Boolean(response.value);
   } catch (error) {
-    // #region agent log
-    fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:108',message:'prompts error',data:{errorName:error?.name,errorMessage:error?.message,errorStack:error?.stack},timestamp:Date.now(),sessionId:'debug-session',runId:'run8',hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
     // 处理 prompts 抛出的错误（包括取消操作）
     return false;
   }
@@ -199,7 +169,7 @@ async function runCommandWithTracking({ commandRecord, storage, config, dryRun =
 async function promptAdd(storage) {
   let response;
   try {
-    response = await prompts([
+    response = await runPrompt([
       { type: 'text', name: 'title', message: 'Title/alias' },
       { type: 'text', name: 'command', message: 'Command' },
       { type: 'text', name: 'description', message: 'Description', initial: '' },
@@ -236,7 +206,7 @@ async function promptAdd(storage) {
   if (existing) {
     let overwrite;
     try {
-      overwrite = await prompts({
+      overwrite = await runPrompt({
         type: 'confirm',
         name: 'value',
         message: `Title "${response.title}" exists. Update it?`,
@@ -282,7 +252,7 @@ async function promptEdit(storage, input) {
   }
   let response;
   try {
-    response = await prompts([
+    response = await runPrompt([
       { type: 'text', name: 'title', message: 'Title/alias', initial: command.title },
       { type: 'text', name: 'command', message: 'Command', initial: command.command },
       { type: 'text', name: 'description', message: 'Description', initial: command.description ?? '' },
@@ -328,52 +298,19 @@ async function runTuiFlow({ storage, config }) {
   });
 
   const { action: actionPromise, app } = runTui({ commands: ranked, topK: config.ui?.topK ?? 5 });
-  // #region agent log
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:322',message:'before await actionPromise',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run9',hypothesisId:'A'})}).catch(()=>{});
-  // #endregion
   const action = await actionPromise;
-  // #region agent log
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:324',message:'after await actionPromise',data:{action:action?JSON.stringify(action):'null'},timestamp:Date.now(),sessionId:'debug-session',runId:'run9',hypothesisId:'A'})}).catch(()=>{});
-  // #endregion
   
-  // 不使用 waitUntilExit()，因为它可能导致进程退出
-  // 直接恢复 stdin 状态，给一点时间让 TUI 清理完成
-  // #region agent log
-  fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:328',message:'before delay and stdin restore',data:{stdinIsTTY:process.stdin.isTTY,stdinIsRaw:process.stdin.isRaw,stdinReadable:process.stdin.readable},timestamp:Date.now(),sessionId:'debug-session',runId:'run9',hypothesisId:'A'})}).catch(()=>{});
-  // #endregion
-  await new Promise(resolve => setTimeout(resolve, 200));
-  
-  // TUI 退出后，恢复 stdin 状态以便后续 prompts 使用
-  if (process.stdin.isTTY) {
-    try {
-      // #region agent log
-      fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:334',message:'before stdin restore',data:{isRaw:process.stdin.isRaw,readable:process.stdin.readable},timestamp:Date.now(),sessionId:'debug-session',runId:'run9',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
-      // 确保不在 raw mode
-      if (process.stdin.isRaw) {
-        process.stdin.setRawMode(false);
-      }
-      // 确保 stdin 可读
-      if (!process.stdin.readable) {
-        process.stdin.resume();
-      }
-      // 再给一点时间让终端完全恢复
-      await new Promise(resolve => setTimeout(resolve, 100));
-      // #region agent log
-      fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:343',message:'after stdin restore',data:{isRaw:process.stdin.isRaw,readable:process.stdin.readable},timestamp:Date.now(),sessionId:'debug-session',runId:'run9',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
-    } catch (error) {
-      // #region agent log
-      fetch('http://127.0.0.1:7245/ingest/fefdc899-12a5-4806-ab55-fab609328441',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.js:346',message:'stdin restore error',data:{errorMessage:error?.message},timestamp:Date.now(),sessionId:'debug-session',runId:'run9',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
-      // 忽略错误
-    }
-  }
+  // 组件内部只调用 onResolve，外部调用 app.unmount() 卸载 TUI
+  app.unmount();
   
   if (!action || action.type === 'exit') return;
 
   if (action.type === 'add') {
-    await promptAdd(storage);
+    try {
+      await promptAdd(storage);
+    } catch (error) {
+      return;
+    }
     return;
   }
 
@@ -395,7 +332,7 @@ async function runTuiFlow({ storage, config }) {
   if (action.type === 'editRun') {
     let response;
     try {
-      response = await prompts({
+      response = await runPrompt({
         type: 'text',
         name: 'command',
         message: 'Edit command',
