@@ -121,7 +121,7 @@ async function confirmRun(command, config, stats) {
   }
 }
 
-async function runCommandWithTracking({ commandRecord, storage, config, dryRun = false }) {
+async function runCommandWithTracking({ commandRecord, storage, config, dryRun = false, skipConfirm = false }) {
   const context = config.context?.enable ? await captureContext({ config }) : null;
   const contextId = context ? storage.upsertContextSnapshot(context) : null;
   const startedAt = new Date().toISOString();
@@ -135,10 +135,12 @@ async function runCommandWithTracking({ commandRecord, storage, config, dryRun =
     return;
   }
 
-  const ok = await confirmRun(commandRecord.command, config, commandRecord.stats);
-  if (!ok) {
-    console.log(chalk.yellow('Cancelled'));
-    return;
+  if (!skipConfirm) {
+    const ok = await confirmRun(commandRecord.command, config, commandRecord.stats);
+    if (!ok) {
+      console.log(chalk.yellow('Cancelled'));
+      return;
+    }
   }
 
   try {
@@ -369,6 +371,8 @@ program
   .description('Command bookmarks with TUI launcher')
   .version('0.1.0');
 
+program.argument('[idOrTitle]');
+
 program
   .command('add')
   .description('Add a command')
@@ -554,10 +558,30 @@ program
   });
 
 program
-  .action(async () => {
+  .action(async (idOrTitle) => {
     try {
       const config = await loadConfig();
       const storage = new Storage(config.dbPath);
+      const input = idOrTitle;
+      if (input) {
+        const cmd = storage.getCommandByIdOrTitle(input);
+        if (!cmd) {
+          console.log(chalk.red('Command not found'));
+          return;
+        }
+        let commandToRun = cmd.command;
+        if (cmd.templateVars?.length) {
+          const values = await promptForTemplateValues(cmd.templateVars);
+          commandToRun = applyTemplate(cmd.command, values);
+        }
+        await runCommandWithTracking({
+          commandRecord: { ...cmd, command: commandToRun },
+          storage,
+          config,
+          skipConfirm: true
+        });
+        return;
+      }
       await runTuiFlow({ storage, config });
     } catch (error) {
       console.error('Error:', error);
