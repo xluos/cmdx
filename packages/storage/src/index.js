@@ -155,6 +155,34 @@ export class Storage {
     }));
   }
 
+  getCommandWithStatsByIdOrTitle(input) {
+    const isId = Number.isInteger(Number(input));
+    const field = isId ? 'c.id' : 'c.title';
+    const value = isId ? Number(input) : input;
+    const row = this.db.prepare(`
+      SELECT
+        c.*,
+        COUNT(u.id) AS total_runs,
+        SUM(CASE WHEN u.success = 1 THEN 1 ELSE 0 END) AS success_runs,
+        MAX(u.started_at) AS last_run,
+        AVG(u.duration_ms) AS avg_duration
+      FROM commands c
+      LEFT JOIN usage_events u ON c.id = u.command_id
+      WHERE c.deleted_at IS NULL AND ${field} = ?
+      GROUP BY c.id
+    `).get(value);
+    if (!row) return null;
+    return {
+      ...this.hydrateCommand(row),
+      stats: {
+        totalRuns: row.total_runs ?? 0,
+        successRuns: row.success_runs ?? 0,
+        lastRun: row.last_run ?? null,
+        avgDuration: row.avg_duration ?? null
+      }
+    };
+  }
+
   hydrateCommand(row) {
     return {
       id: row.id,

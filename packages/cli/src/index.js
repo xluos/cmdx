@@ -728,7 +728,7 @@ async function main() {
     .description(startupI18n.cli.commands.run)
     .action(async (input, options) => {
       await withStorage(async ({ storage, config, i18n }) => {
-        const cmd = storage.getCommandByIdOrTitle(input);
+        const cmd = storage.getCommandWithStatsByIdOrTitle(input);
         if (!cmd) {
           console.log(chalk.red(i18n.cli.messages.commandNotFound));
           return;
@@ -871,7 +871,7 @@ async function main() {
         await withStorage(async ({ storage, config, i18n }) => {
           const input = idOrTitle;
           if (input) {
-            const cmd = storage.getCommandByIdOrTitle(input);
+            const cmd = storage.getCommandWithStatsByIdOrTitle(input);
             if (!cmd) {
               console.log(chalk.red(i18n.cli.messages.commandNotFound));
               return;
