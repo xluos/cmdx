@@ -26,25 +26,25 @@ export function computeContextMatch({ command, context, contextStats, lastContex
   const reasons = [];
   if (context?.repoId && contextStats?.some((row) => row.repoId === context.repoId)) {
     score += 1.0;
-    reasons.push('same repo');
+    reasons.push('same_repo');
   }
 
   if (context?.cwdPrefix && contextStats?.some((row) => row.cwdPrefix === context.cwdPrefix)) {
     score += 0.5;
-    reasons.push('cwd match');
+    reasons.push('cwd_match');
   }
 
   if (context?.stackHints?.length && command?.tags?.length) {
     const hit = command.tags.some((tag) => context.stackHints.includes(tag));
     if (hit) {
       score += 0.2;
-      reasons.push('stack tag');
+      reasons.push('stack_tag');
     }
   }
 
   if (context?.raw?.branch && lastContext?.branch && context.raw.branch === lastContext.branch) {
     score += 0.3;
-    reasons.push('same branch');
+    reasons.push('same_branch');
   }
 
   return { score, reasons };

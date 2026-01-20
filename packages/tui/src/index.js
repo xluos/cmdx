@@ -16,13 +16,66 @@ const THEME = {
   title: chalk.hex('#111827')
 };
 
-function formatTags(tags) {
-  if (!tags?.length) return '—';
+const DEFAULT_I18N = {
+  appName: 'cmdx',
+  appSubtitle: 'command launcher',
+  searchLabel: 'Search',
+  searchPlaceholder: 'type to filter commands',
+  recommended: 'Recommended',
+  preview: 'Preview',
+  noMatches: 'No matches. Try a different query.',
+  noSelection: 'No selection',
+  noDescription: 'No description',
+  labels: {
+    tags: 'Tags',
+    scope: 'Scope',
+    runs: 'Runs',
+    success: 'Success',
+    last: 'Last',
+    why: 'Why'
+  },
+  scope: {
+    global: 'global',
+    repo: 'repo'
+  },
+  sort: {
+    prefix: 'sort',
+    smart: 'smart',
+    score: 'score',
+    frequency: 'frequency',
+    recency: 'recency',
+    context: 'context'
+  },
+  hints: {
+    run: 'run',
+    editRun: 'edit/run',
+    exit: 'exit',
+    sort: 'sort',
+    add: 'add',
+    delete: 'delete'
+  },
+  reasons: {
+    same_repo: 'same repo',
+    cwd_match: 'cwd match',
+    stack_tag: 'stack tag',
+    same_branch: 'same branch'
+  },
+  emptyText: '—'
+};
+
+function resolveI18n(i18n) {
+  return { ...DEFAULT_I18N, ...(i18n ?? {}) };
+}
+
+function formatTags(tags, i18n) {
+  if (!tags?.length) return i18n.emptyText;
   return tags.join(', ');
 }
 
-function formatScope(scope) {
-  if (!scope) return 'global';
+function formatScope(scope, i18n) {
+  if (!scope) return i18n.scope.global;
+  if (scope === 'global') return i18n.scope.global;
+  if (scope === 'repo') return i18n.scope.repo;
   return scope;
 }
 
@@ -49,25 +102,25 @@ function buildItems(commands) {
   }));
 }
 
-function buildTitleBar({ total, filtered, sortMode }) {
+function buildTitleBar({ total, filtered, sortMode, i18n }) {
   const counts = `${filtered}/${total}`;
-  const sortLabel = sortMode === 'score' ? 'smart' : sortMode;
-  return `${THEME.title.bold('cmdx')} ${THEME.dim('command launcher')}  ${THEME.accent(`• ${counts}`)}  ${THEME.dim(`sort: ${sortLabel}`)}`;
+  const sortLabel = sortMode === 'score' ? i18n.sort.smart : i18n.sort[sortMode] ?? sortMode;
+  return `${THEME.title.bold(i18n.appName)} ${THEME.dim(i18n.appSubtitle)}  ${THEME.accent(`• ${counts}`)}  ${THEME.dim(`${i18n.sort.prefix}: ${sortLabel}`)}`;
 }
 
-function buildHintLine() {
+function buildHintLine(i18n) {
   return [
-    `${THEME.dim('Enter')}: run`,
-    `${THEME.dim('Ctrl+E')}: edit/run`,
-    `${THEME.dim('Ctrl+C')}: exit`,
-    `${THEME.dim('Ctrl+T')}: sort`,
-    `${THEME.dim('Ctrl+N')}: add`,
-    `${THEME.dim('Ctrl+D')}: delete`,
-    `${THEME.dim('Esc')}: exit`
+    `${THEME.dim('Enter')}: ${i18n.hints.run}`,
+    `${THEME.dim('Ctrl+E')}: ${i18n.hints.editRun}`,
+    `${THEME.dim('Ctrl+C')}: ${i18n.hints.exit}`,
+    `${THEME.dim('Ctrl+T')}: ${i18n.hints.sort}`,
+    `${THEME.dim('Ctrl+N')}: ${i18n.hints.add}`,
+    `${THEME.dim('Ctrl+D')}: ${i18n.hints.delete}`,
+    `${THEME.dim('Esc')}: ${i18n.hints.exit}`
   ].join(THEME.dim('  |  '));
 }
 
-function TuiApp({ commands, topK, onResolve }) {
+function TuiApp({ commands, topK, onResolve, i18n }) {
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState('score');
   const [selected, setSelected] = useState(commands[0] ?? null);
@@ -119,32 +172,32 @@ function TuiApp({ commands, topK, onResolve }) {
     React.createElement(
       Box,
       { flexDirection: 'column' },
-      React.createElement(Text, null, buildTitleBar({ total: commands.length, filtered: filtered.length, sortMode })),
+      React.createElement(Text, null, buildTitleBar({ total: commands.length, filtered: filtered.length, sortMode, i18n })),
       React.createElement(
         Box,
         { flexDirection: 'row', alignItems: 'center', gap: 1 },
-        React.createElement(Text, { color: 'gray' }, 'Search'),
+        React.createElement(Text, { color: 'gray' }, i18n.searchLabel),
         React.createElement(Text, { color: 'gray' }, '›'),
-        React.createElement(TextInput, { value: query, onChange: setQuery, placeholder: 'type to filter commands' })
+        React.createElement(TextInput, { value: query, onChange: setQuery, placeholder: i18n.searchPlaceholder })
       ),
       React.createElement(
         Text,
         null,
-        buildHintLine()
+        buildHintLine(i18n)
       )
     ),
     recommended.length > 0
       ? React.createElement(
         Box,
         { flexDirection: 'column' },
-        React.createElement(Text, null, THEME.label.bold('Recommended')),
+        React.createElement(Text, null, THEME.label.bold(i18n.recommended)),
         React.createElement(
           Box,
           { flexDirection: 'column' },
           ...recommended.map((cmd) => React.createElement(
             Text,
             { key: cmd.id },
-            `${THEME.accentSoft(cmd.title)} ${THEME.dim(cliTruncate(cmd.command, 80))}${cmd.reasons?.length ? THEME.dim(` (${cmd.reasons.join(', ')})`) : ''}`
+            `${THEME.accentSoft(cmd.title)} ${THEME.dim(cliTruncate(cmd.command, 80))}${cmd.reasons?.length ? THEME.dim(` (${cmd.reasons.map((reason) => i18n.reasons[reason] ?? reason).join(', ')})`) : ''}`
           ))
         )
       )
@@ -156,7 +209,7 @@ function TuiApp({ commands, topK, onResolve }) {
         Box,
         { flexDirection: 'column', width: 60 },
         items.length === 0
-          ? React.createElement(Text, null, THEME.dim('No matches. Try a different query.'))
+          ? React.createElement(Text, null, THEME.dim(i18n.noMatches))
           : React.createElement(SelectInput, {
             items,
             onSelect: (item) => {
@@ -169,29 +222,30 @@ function TuiApp({ commands, topK, onResolve }) {
       React.createElement(
         Box,
         { flexDirection: 'column', flexGrow: 1, borderStyle: 'round', borderColor: 'gray', paddingX: 1 },
-        React.createElement(Text, null, THEME.label.bold('Preview')),
+        React.createElement(Text, null, THEME.label.bold(i18n.preview)),
         selected
           ? React.createElement(
             Box,
             { flexDirection: 'column' },
             React.createElement(Text, null, THEME.title.bold(cliTruncate(selected.title, 60))),
             React.createElement(Text, null, cliTruncate(selected.command, 80)),
-            React.createElement(Text, null, THEME.dim(selected.description || 'No description')),
-            React.createElement(Text, null, `${THEME.label('Tags')}: ${formatTags(selected.tags)}`),
-            React.createElement(Text, null, `${THEME.label('Scope')}: ${formatScope(selected.cwdScope)}`),
-            React.createElement(Text, null, `${THEME.label('Runs')}: ${selected.stats?.totalRuns ?? 0}  ${THEME.label('Success')}: ${selected.stats?.successRuns ?? 0}`),
-            React.createElement(Text, null, `${THEME.label('Last')}: ${selected.stats?.lastRun ?? '—'}`),
+            React.createElement(Text, null, THEME.dim(selected.description || i18n.noDescription)),
+            React.createElement(Text, null, `${THEME.label(i18n.labels.tags)}: ${formatTags(selected.tags, i18n)}`),
+            React.createElement(Text, null, `${THEME.label(i18n.labels.scope)}: ${formatScope(selected.cwdScope, i18n)}`),
+            React.createElement(Text, null, `${THEME.label(i18n.labels.runs)}: ${selected.stats?.totalRuns ?? 0}  ${THEME.label(i18n.labels.success)}: ${selected.stats?.successRuns ?? 0}`),
+            React.createElement(Text, null, `${THEME.label(i18n.labels.last)}: ${selected.stats?.lastRun ?? i18n.emptyText}`),
             selected.reasons?.length
-              ? React.createElement(Text, null, `${THEME.label('Why')}: ${selected.reasons.join(', ')}`)
+              ? React.createElement(Text, null, `${THEME.label(i18n.labels.why)}: ${selected.reasons.map((reason) => i18n.reasons[reason] ?? reason).join(', ')}`)
               : null
           )
-          : React.createElement(Text, null, THEME.dim('No selection'))
+          : React.createElement(Text, null, THEME.dim(i18n.noSelection))
       )
     )
   );
 }
 
-export function runTui({ commands, topK = 5 }) {
+export function runTui({ commands, topK = 5, i18n }) {
+  const resolvedI18n = resolveI18n(i18n);
   let actionResolver;
   const actionPromise = new Promise((resolve) => {
     actionResolver = resolve;
@@ -202,7 +256,7 @@ export function runTui({ commands, topK = 5 }) {
   };
   
   // 使用 exitOnCtrlC: false 防止 Ink 自动退出进程
-  const app = render(React.createElement(TuiApp, { commands, topK, onResolve }), {
+  const app = render(React.createElement(TuiApp, { commands, topK, onResolve, i18n: resolvedI18n }), {
     exitOnCtrlC: false
   });
   

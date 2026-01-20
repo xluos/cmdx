@@ -38,6 +38,7 @@ cmdx export <file>
 cmdx doctor
 cmdx privacy
 cmdx purge
+cmdx lang [en|zh]
 ```
 
 ## 模板变量
@@ -62,7 +63,7 @@ cmdx add "checkout" --cmd "git checkout {branch=main}"
 ```json
 {
   "dbPath": "~/.local/share/cmdx/cmdx.sqlite",
-  "ui": { "preview": true, "topK": 5 },
+  "ui": { "preview": true, "topK": 5, "language": "en" },
   "ranking": {
     "halfLifeDays": 14,
     "weights": { "F": 0.9, "R": 1.2, "S": 0.8, "C": 1.5 }
@@ -70,6 +71,24 @@ cmdx add "checkout" --cmd "git checkout {branch=main}"
   "safety": { "confirmOnSudo": true, "confirmOnDangerousPatterns": true },
   "context": { "enable": true, "storeAbsolutePaths": false },
   "embedding": { "provider": "none" }
+}
+```
+
+## 多语言
+
+支持 `en` 与 `zh`，可以通过命令设置：
+
+```bash
+cmdx lang zh
+cmdx lang en
+cmdx lang
+```
+
+也可在配置中设置：
+
+```json
+{
+  "ui": { "language": "zh" }
 }
 ```
 
