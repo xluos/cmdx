@@ -10,14 +10,15 @@
     "lint": "echo \"no lint\""
   },
   "dependencies": {
-    "commander": "^12.1.0",
-    "prompts": "^2.4.2",
     "@cmdx/core": "workspace:*",
-    "@cmdx/storage": "workspace:*",
     "@cmdx/reco": "workspace:*",
     "@cmdx/shell": "workspace:*",
+    "@cmdx/storage": "workspace:*",
     "@cmdx/tui": "workspace:*",
     "chalk": "^5.3.0",
-    "clipboardy": "^4.0.0"
+    "cli-table3": "^0.6.5",
+    "clipboardy": "^4.0.0",
+    "commander": "^12.1.0",
+    "prompts": "^2.4.2"
   }
 }

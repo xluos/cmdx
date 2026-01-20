@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Command } from 'commander';
 import prompts from 'prompts';
 import chalk from 'chalk';
+import Table from 'cli-table3';
 import clipboardy from 'clipboardy';
 import { loadConfig, loadConfigWithPath, ensureDirForFile, captureContext, extractTemplateVars, applyTemplate } from '@cmdx/core';
 import { Storage } from '@cmdx/storage';
@@ -709,15 +710,21 @@ async function main() {
     .option('--json', startupI18n.cli.options.json)
     .description(startupI18n.cli.commands.list)
     .action(async (options) => {
-      await withStorage(async ({ storage }) => {
+      await withStorage(async ({ storage, i18n }) => {
         const items = storage.listCommandsWithStats();
         if (options.json) {
           console.log(JSON.stringify(items, null, 2));
           return;
         }
-        for (const item of items) {
-          console.log(`${item.id}\t${item.title}\t${item.command}`);
-        }
+        const table = new Table({
+          head: ['ID', i18n.cli.prompts.title, i18n.cli.prompts.command],
+          wordWrap: true,
+          colWidths: [6, 28, 80]
+        });
+        items.forEach((item) => {
+          table.push([String(item.id), item.title, item.command]);
+        });
+        console.log(table.toString());
       });
     });
 
